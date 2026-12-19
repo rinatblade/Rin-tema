@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- rounded plate -->
+    <path
+        android:fillColor="#1B1D22"
+        android:pathData="M34,30 L74,30 Q80,30 80,36 L80,72 Q80,78 74,78 L34,78 Q28,78 28,72 L28,36 Q28,30 34,30 Z" />
+    <path
+        android:strokeColor="#C8A45C"
+        android:strokeWidth="1.2"
+        android:fillColor="#00000000"
+        android:pathData="M34,30 L74,30 Q80,30 80,36 L80,72 Q80,78 74,78 L34,78 Q28,78 28,72 L28,36 Q28,30 34,30 Z" />
+    <!-- letter R -->
+    <path
+        android:fillColor="#E9E4D8"
+        android:pathData="M40,40 L56,40 Q66,40 66,49 Q66,56 59,58 L67,69 L60,69 L53,59 L46,59 L46,69 L40,69 Z M46,45 L46,54 L55,54 Q60,54 60,49.5 Q60,45 55,45 Z" />
+</vector>

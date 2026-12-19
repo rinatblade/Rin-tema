@@ -1,0 +1,77 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch Russian fonts
+        run: |
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund \
+            @fontsource/montserrat @fontsource/oswald @fontsource/playfair-display \
+            @fontsource/pt-serif @fontsource/roboto-condensed @fontsource/russo-one \
+            @fontsource/philosopher @fontsource/exo-2 @fontsource/jura \
+            @fontsource/cormorant-garamond @fontsource/tenor-sans @fontsource/forum \
+            @fontsource/rubik @fontsource/play @fontsource/marck-script
+          node tools/fetch-fonts.mjs .
+          ls -la app/src/main/assets/fonts | head -50
+
+      - name: Check JavaScript syntax
+        run: |
+          for f in app/src/main/assets/js/*.js; do node --check "$f"; done
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build release APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -la "$APK"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging "$APK" | head -8
+          "$BT/apksigner" verify --verbose "$APK" | head -5
+          unzip -l "$APK" | grep -E "assets/(index.html|js/|fonts/fonts.css)" | head -20
+          echo "fonts in apk: $(unzip -l "$APK" | grep -c 'assets/fonts/.*woff2')"
+
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/pub
+          cp app/build/outputs/apk/release/app-release.apk /tmp/pub/Rin-tema.apk
+          cd /tmp/pub
+          git init -q -b apk
+          git config user.name "build"
+          git config user.email "build@users.noreply.github.com"
+          git add Rin-tema.apk
+          git commit -q -m "APK from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk:apk
+          gh release delete latest -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create latest /tmp/pub/Rin-tema.apk -R "$GITHUB_REPOSITORY" \
+            --title "Rin-tema" --notes "Готовый APK. Скачайте Rin-tema.apk и установите."

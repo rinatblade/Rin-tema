@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.rin.tema'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.rin.tema'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        rin {
+            storeFile file('rin-tema.keystore')
+            storePassword 'rintema2026'
+            keyAlias 'rintema'
+            keyPassword 'rintema2026'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.rin
+        }
+        debug {
+            signingConfig signingConfigs.rin
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
