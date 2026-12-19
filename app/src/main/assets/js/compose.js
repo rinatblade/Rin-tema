@@ -193,6 +193,25 @@
       sp.addColorStop(0.43, 'rgba(255,255,255,0)');
       g.fillStyle = sp; g.fillRect(0, 0, W, H);
       grain(g, W, H, 0.035);
+    } else if (style === 'wall') {
+      var wl = opt && opt.wall;
+      if (wl) {
+        var rr = wl.rect, ee = Math.max(rr.w, rr.h) * 0.5, cw = wl.canvas.width, ch = wl.canvas.height;
+        var sx = Math.max(0, rr.x - ee), sy = Math.max(0, rr.y - ee);
+        var ex = Math.min(cw, rr.x + rr.w + ee), ey = Math.min(ch, rr.y + rr.h + ee);
+        var kx = W / rr.w, ky = H / rr.h;
+        g.save();
+        g.filter = 'blur(' + (m * 0.045).toFixed(1) + 'px) saturate(1.3) brightness(0.92)';
+        g.drawImage(wl.canvas, sx, sy, ex - sx, ey - sy, (sx - rr.x) * kx, (sy - rr.y) * ky, (ex - sx) * kx, (ey - sy) * ky);
+        g.restore();
+      } else {
+        g.drawImage(RT.texture(th, W, H, { scale: scale }), 0, 0, W, H);
+      }
+      g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(0, 0, W, H);
+      var hl = g.createLinearGradient(0, 0, W * 0.8, H * 0.8);
+      hl.addColorStop(0, 'rgba(255,255,255,0.26)'); hl.addColorStop(0.5, 'rgba(255,255,255,0)');
+      g.fillStyle = hl; g.fillRect(0, 0, W, H);
+      grain(g, W, H, 0.03);
     } else if (style === 'clear') {
       var w = opt && opt.wall;
       if (w) {
@@ -216,6 +235,14 @@
     g.globalCompositeOperation = 'source-in';
     g.fillStyle = color; g.fillRect(0, 0, t.width, t.height);
     return t;
+  }
+
+  function autoColor(cv) {
+    var t = RT.mk(8, 8), tg = t.getContext('2d');
+    tg.drawImage(cv, 0, 0, 8, 8);
+    var d = tg.getImageData(2, 2, 4, 4).data, s = 0;
+    for (var i = 0; i < d.length; i += 4) s += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+    return s / 16 > 0.56 ? '#14161A' : '#F4F1E8';
   }
 
   function fitText(g, text, maxW, startPx, fontStack) {
@@ -261,6 +288,7 @@
       g.restore();
     }
 
+    var autoCol = spec.tint === 'auto' ? autoColor(cv) : null;
     var inside = !!spec.labelInside && !!spec.label;
     var cx = S / 2, cy = S / 2 + (inside ? -S * 0.065 : 0);
     var box = S * (spec.scale / 100) * (inside ? 0.84 : 1);
@@ -277,10 +305,11 @@
       gc.getContext('2d').drawImage(spec.img, 0, 0, gc.width, gc.height);
       if (spec.tint === 'light') gc = tintCanvas(gc, light);
       else if (spec.tint === 'accent') gc = tintCanvas(gc, accent);
+      else if (autoCol) gc = tintCanvas(gc, autoCol);
       g.drawImage(gc, cx - gc.width / 2, cy - gc.height / 2);
     } else {
       var letter = ((spec.label || '?').trim()[0] || '?').toUpperCase();
-      g.fillStyle = spec.tint === 'accent' ? accent : light;
+      g.fillStyle = spec.tint === 'accent' ? accent : (autoCol || light);
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.font = Math.round(box * 0.78) + 'px ' + RT.fontStack(spec.fontId);
       g.fillText(letter, cx, cy + box * 0.03);
@@ -293,7 +322,7 @@
       var stack = RT.fontStack(spec.fontId);
       var px = fitText(g, spec.label, S * 0.8, S * 0.115, stack);
       g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = S * 0.03; g.shadowOffsetY = S * 0.01;
-      g.fillStyle = light;
+      g.fillStyle = autoCol || light;
       g.fillText(spec.label, S / 2, S * 0.845);
       g.restore();
     }
@@ -378,7 +407,7 @@
     if (kind === 'clear') style = 'clear';
 
     var wall = null;
-    if (style === 'clear' && wallCanvas) {
+    if ((style === 'clear' || style === 'wall') && wallCanvas) {
       var r = RT.widgetRect(model, grid, ws.size, ws.col || 0, ws.row || 0);
       var q = wallCanvas.width / model.pt[0];
       wall = { canvas: wallCanvas, rect: { x: r.x * q, y: r.y * q, w: r.w * q, h: r.h * q } };

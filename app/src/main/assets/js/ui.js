@@ -30,6 +30,7 @@
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
 
   /* ---------- state ---------- */
+  function isWall(st) { return st === 'clear' || st === 'wall'; }
   var S, IMG = {}, WALL = { img: null, ver: 0 }, WID = { img: null }, showGrid = false;
 
   function defaults() {
@@ -40,6 +41,7 @@
       wall: { model: 'i15', mode: 'theme', dim: 15, blur: 0, vig: 35 },
       widget: { size: 's', kind: 'text', style: 'glass', title: 'Цитата', text: 'Строго. Красиво. Удобно.', sub: '', lines: 'Купить хлеб\nПозвонить\nОтправить файл', col: 0, row: 0 },
       grid: { dx: 0, dy: 0, pitch: 0 },
+      auto: { sel: RT.GLYPH_DEFAULT.slice() },
       profileName: 'Rin-tema', pubWall: true, pubIcons: false
     };
   }
@@ -143,7 +145,7 @@
     return { img: IMG[ic.id] || null, label: ic.label, themeId: S.themeId, fontId: S.fontId, style: st.style, shape: st.shape, tint: st.tint, scale: st.scale, labelInside: st.labelInside };
   }
   function cellWall(idx, wc) {
-    if (S.istyle.style !== 'clear' || !wc) return null;
+    if (!isWall(S.istyle.style) || !wc) return null;
     var m = RT.model(S.wall.model), c = S.istyle.startRow * 4 + idx;
     var r = RT.iconRect(m, S.grid, c % 4, Math.floor(c / 4)), q = wc.width / m.pt[0];
     return { canvas: wc, rect: { x: r.x * q, y: r.y * q, w: r.w * q, h: r.h * q } };
@@ -199,6 +201,74 @@
     if (keepScroll !== false) main.scrollTop = y;
   }
 
+
+  /* ---------- auto icons from wallpaper ---------- */
+  async function pickWall() {
+    var f = await pickImages(false); if (!f.length) return false;
+    try {
+      WALL.img = await RT.blobToCanvas(f[0], 2800); WALL.ver++;
+      S.wall.mode = 'image'; save();
+      RT.idbPut('wall', await RT.canvasToBlob(WALL.img, 'image/jpeg', 0.9));
+      return true;
+    } catch (e) { toast('Не удалось прочитать картинку'); return false; }
+  }
+
+  function autoCard() {
+    var a = S.auto, c = card('Иконки из обоев');
+    var thumb = h('canvas', { width: 90, height: 195, style: 'width:90px;height:195px;border-radius:14px;border:1px solid var(--line2);background:#0b0c0e;flex:none' });
+    if (WALL.img) {
+      var g = thumb.getContext('2d'), iw = WALL.img.width, ih = WALL.img.height, k = Math.max(90 / iw, 195 / ih);
+      g.drawImage(WALL.img, (90 - iw * k) / 2, (195 - ih * k) / 2, iw * k, ih * k);
+    }
+    c.append(h('div', { class: 'row', style: 'flex-wrap:nowrap;align-items:center' }, thumb,
+      h('div', { class: 'stack', style: 'flex:1' },
+        h('p', { class: 'hint', style: 'margin:0' }, WALL.img ? 'Картинка обоев загружена. Иконки возьмут из неё цвета и фон.' : 'Загрузите картинку, которая будет на обоях iPhone. Иконки сделаются в её стиле.'),
+        h('button', {
+          class: 'btn ' + (WALL.img ? 'dim' : 'fill'), onClick: async function () { if (await pickWall()) render(); }
+        }, WALL.img ? 'Заменить картинку' : 'Загрузить картинку'))));
+    c.append(lbl('Какие приложения у вас на iPhone'));
+    var row = h('div', { class: 'row' });
+    RT.GLYPHS.forEach(function (gl) {
+      var on = a.sel.indexOf(gl.id) >= 0;
+      row.appendChild(h('button', {
+        class: 'chip' + (on ? ' on' : ''), onClick: function () {
+          var i = a.sel.indexOf(gl.id); if (i >= 0) a.sel.splice(i, 1); else a.sel.push(gl.id);
+          save(); render();
+        }
+      }, gl.label));
+    });
+    c.append(row,
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        h('button', { class: 'chip', onClick: function () { a.sel = RT.GLYPHS.map(function (x) { return x.id; }); save(); render(); } }, 'Выбрать все'),
+        h('button', { class: 'chip', onClick: function () { a.sel = []; save(); render(); } }, 'Снять все')),
+      h('div', { style: 'height:12px' }),
+      h('button', { class: 'btn fill wide', onClick: autoGenerate }, 'Создать иконки'),
+      h('p', { class: 'hint' }, 'Приложение не видит, что установлено на iPhone, поэтому отметьте нужные. Иконки получаются по порядку слева направо, сверху вниз. Расставьте их на экране iPhone в таком же порядке, а картинку поставьте на обои: тогда фон каждой иконки совпадёт с обоями. Своих значков можно добавить ниже.'));
+    return c;
+  }
+
+  async function autoGenerate() {
+    if (!WALL.img) { toast('Сначала загрузите картинку обоев'); return; }
+    var ids = RT.GLYPHS.filter(function (g) { return S.auto.sel.indexOf(g.id) >= 0; });
+    if (!ids.length) { toast('Отметьте хотя бы одно приложение'); return; }
+    var b = busy('Создаю иконки…');
+    try {
+      await RT.ensureFont(S.fontId);
+      S.icons.filter(function (i) { return i.glyph; }).forEach(function (i) { delete IMG[i.id]; });
+      var rest = S.icons.filter(function (i) { return !i.glyph; });
+      var stamp = Date.now().toString(36);
+      var fresh = ids.map(function (g) {
+        var ic = { id: 'g-' + g.id + '-' + stamp, label: g.label, url: g.url, glyph: g.id };
+        IMG[ic.id] = RT.glyphCanvas(g.id, 512, S.fontId);
+        return ic;
+      });
+      S.icons = fresh.concat(rest);
+      S.wall.mode = 'image'; S.istyle.style = 'wall'; S.istyle.tint = 'auto'; S.istyle.scale = 70; S.istyle.startRow = 0;
+      save(); b.done(); render();
+      toast('Готово: ' + fresh.length + ' иконок. Теперь вкладка «iPhone».');
+    } catch (e) { b.done(); toast('Ошибка: ' + e.message); }
+  }
+
   /* ================= SCREEN: icons ================= */
   var tileRefs = [];
   function drawTile(cv, ic, idx, wc) {
@@ -207,27 +277,28 @@
     g.drawImage(RT.renderIcon(iconSpec(ic), N, { wall: cellWall(idx, wc) }), 0, 0);
   }
   function redrawTiles() {
-    var wc = S.istyle.style === 'clear' ? wallCanvas(0.25) : null;
+    var wc = isWall(S.istyle.style) ? wallCanvas(0.25) : null;
     tileRefs.forEach(function (r, i) { if (S.icons[i]) drawTile(r, S.icons[i], i, wc); });
   }
 
   function screenIcons() {
     var st = S.istyle, root = h('div');
+    root.appendChild(autoCard());
     var c1 = card('Материал иконок');
     c1.append(
-      chips([['glass', 'Стекло'], ['texture', 'Фактура'], ['clear', 'Прозрачный'], ['solid', 'Однотонный']], st.style, function (v) { st.style = v; save(); render(); }),
+      chips([['wall', 'Как обои'], ['glass', 'Стекло'], ['texture', 'Фактура'], ['clear', 'Прозрачный'], ['solid', 'Однотонный']], st.style, function (v) { st.style = v; save(); render(); }),
       lbl('Форма'),
       chips([['squircle', 'Скруглённый'], ['circle', 'Круг'], ['square', 'Квадрат']], st.shape, function (v) { st.shape = v; save(); render(); }),
       lbl('Цвет значка'),
-      chips([['none', 'Как есть'], ['light', 'Светлый'], ['accent', 'Акцент темы']], st.tint, function (v) { st.tint = v; save(); render(); }),
+      chips([['auto', 'Авто'], ['none', 'Как есть'], ['light', 'Светлый'], ['accent', 'Акцент темы']], st.tint, function (v) { st.tint = v; save(); render(); }),
       lbl('Размер значка'),
       slider('Размер', 40, 90, st.scale, '%', function (v) { st.scale = v; save(); later(redrawTiles); }),
       toggle('Подпись на иконке', 'Название рисуется шрифтом, выбранным на вкладке «Стиль»', st.labelInside, function (v) { st.labelInside = v; save(); render(); }),
       toggle('Скрыть подпись iOS', 'Под иконкой на iPhone не будет текста', st.hideLabel, function (v) { st.hideLabel = v; save(); })
     );
-    if (st.style === 'clear') {
+    if (isWall(st.style)) {
       c1.append(
-        lbl('Прозрачный фон = кусочек ваших обоев'),
+        lbl(st.style === 'wall' ? 'Фон иконки = размытый кусочек ваших обоев' : 'Прозрачный фон = кусочек ваших обоев'),
         slider('Начать со строки', 1, 6, st.startRow + 1, '', function (v) { st.startRow = v - 1; save(); later(redrawTiles); }),
         h('p', { class: 'hint' }, 'Расставьте иконки на экране iPhone в том же порядке, что на сетке во вкладке «Обои». Подгонка положения — там же.')
       );
@@ -302,7 +373,7 @@
   function editIcon(i) {
     var ic = S.icons[i]; if (!ic) return;
     var prev = h('canvas', { width: 192, height: 192, style: 'width:132px;height:132px;display:block;margin:0 auto 14px' });
-    function redraw() { drawTile(prev, ic, i, S.istyle.style === 'clear' ? wallCanvas(0.25) : null); }
+    function redraw() { drawTile(prev, ic, i, isWall(S.istyle.style) ? wallCanvas(0.25) : null); }
     redraw();
     var nameIn = h('input', { type: 'text', value: ic.label, maxlength: 24 });
     nameIn.addEventListener('input', function () { ic.label = nameIn.value; save(); redraw(); });
@@ -320,7 +391,7 @@
           class: 'btn dim', onClick: async function () {
             var f = await pickImages(false); if (!f.length) return;
             try {
-              var cv = await RT.blobToCanvas(f[0], 1024); IMG[ic.id] = cv;
+              var cv = await RT.blobToCanvas(f[0], 1024); IMG[ic.id] = cv; delete ic.glyph;
               RT.idbPut('icon:' + ic.id, await RT.canvasToBlob(cv)); redraw();
             } catch (e) { toast('Не удалось прочитать картинку'); }
           }
@@ -339,7 +410,7 @@
     var b = busy('Сохраняю PNG…');
     try {
       await RT.ensureFont(S.fontId);
-      var m = RT.model(S.wall.model), clear = S.istyle.style === 'clear';
+      var m = RT.model(S.wall.model), clear = isWall(S.istyle.style);
       var wc = clear ? await wallFull(b, 0.5) : null, size = clear ? 60 * m.k : 512, ok = 0;
       for (var i = 0; i < S.icons.length; i++) {
         var cv = RT.renderIcon(iconSpec(S.icons[i]), size, { wall: cellWall(i, wc) });
@@ -441,7 +512,7 @@
     var pcv = h('canvas');
     function drawPrev() {
       var m = RT.model(S.wall.model);
-      var wc = ws.kind === 'clear' || ws.style === 'clear' ? wallCanvas(0.5) : null;
+      var wc = ws.kind === 'clear' || isWall(ws.style) ? wallCanvas(0.5) : null;
       var cv = RT.renderWidget(ws2(), S.themeId, S.fontId, m, S.grid, 0.5, wc);
       pcv.width = cv.width; pcv.height = cv.height;
       pcv.style.borderRadius = (22 * m.k * 0.5 * (cv.width < 400 ? 1 : 1)) + 'px';
@@ -459,7 +530,7 @@
       lbl('Тип'),
       chips([['text', 'Надпись'], ['list', 'Список'], ['photo', 'Фото'], ['clear', 'Прозрачный фон']], ws.kind, function (v) { ws.kind = v; save(); render(); }));
     if (ws.kind === 'text' || ws.kind === 'list') {
-      c1.append(lbl('Материал'), chips([['glass', 'Стекло'], ['texture', 'Фактура'], ['clear', 'Прозрачный'], ['solid', 'Однотонный']], ws.style, function (v) { ws.style = v; save(); render(); }));
+      c1.append(lbl('Материал'), chips([['wall', 'Как обои'], ['glass', 'Стекло'], ['texture', 'Фактура'], ['clear', 'Прозрачный'], ['solid', 'Однотонный']], ws.style, function (v) { ws.style = v; save(); render(); }));
     }
     root.appendChild(c1);
 
@@ -484,7 +555,7 @@
     } else {
       c2.append(h('p', { class: 'hint', style: 'margin-top:0' }, 'Фон виджета вырезается из ваших обоев. Подходит как подложка для виджетов Widgy, Scriptable и др. — и как «невидимый» фон.'));
     }
-    if (ws.kind === 'clear' || ((ws.kind === 'text' || ws.kind === 'list') && ws.style === 'clear')) {
+    if (ws.kind === 'clear' || ((ws.kind === 'text' || ws.kind === 'list') && isWall(ws.style))) {
       c2.append(lbl('Положение на экране'));
       if (ws.size === 's') c2.append(slider('Колонка', 1, 2, ws.col + 1, '', function (v) { ws.col = v - 1; save(); later(drawPrev); }));
       c2.append(slider('Строка', 1, 4, ws.row + 1, '', function (v) { ws.row = v - 1; save(); later(drawPrev); }));
@@ -501,7 +572,7 @@
     var b = busy('Рисую виджет…');
     try {
       await RT.ensureFont(S.fontId);
-      var ws = S.widget, m = RT.model(S.wall.model), needWall = ws.kind === 'clear' || ws.style === 'clear';
+      var ws = S.widget, m = RT.model(S.wall.model), needWall = ws.kind === 'clear' || isWall(ws.style);
       var wc = needWall ? await wallFull(b, 0.9) : null;
       var cv = RT.renderWidget({ size: ws.size, kind: ws.kind, style: ws.style, title: ws.title, text: ws.text, sub: ws.sub, lines: ws.lines, img: WID.img, col: ws.col, row: ws.row }, S.themeId, S.fontId, m, S.grid, 1, wc);
       var name = 'Rin-widget-' + ws.kind + '-' + ws.size + '.png';
@@ -517,7 +588,7 @@
     if (!S.icons.length) { toast('Сначала добавьте значки на вкладке «Иконки»'); return null; }
     if (!withUrl.length) { toast('Укажите ссылку хотя бы у одной иконки: нажмите на значок'); return null; }
     await RT.ensureFont(S.fontId);
-    var wc = S.istyle.style === 'clear' ? await wallFull(b, 0.4) : null, clips = [];
+    var wc = isWall(S.istyle.style) ? await wallFull(b, 0.4) : null, clips = [];
     for (var k = 0; k < withUrl.length; k++) {
       var x = withUrl[k], cv = RT.renderIcon(iconSpec(x.ic), 180, { bleed: true, wall: cellWall(x.i, wc) });
       clips.push({ label: S.istyle.hideLabel ? '\u2800' : (x.ic.label || ' '), url: x.ic.url.trim(), pngB64: RT.b64of(cv) });
@@ -543,7 +614,7 @@
       if (S.pubIcons && base.indexOf('ERR') !== 0) {
         b.set(0.96, 'Готовлю иконки PNG…');
         for (var i = 0; i < S.icons.length; i++) {
-          var cv = RT.renderIcon(iconSpec(S.icons[i]), 512, { wall: cellWall(i, S.istyle.style === 'clear' ? wallCanvas(1) : null) });
+          var cv = RT.renderIcon(iconSpec(S.icons[i]), 512, { wall: cellWall(i, isWall(S.istyle.style) ? wallCanvas(1) : null) });
           RT.serve('Rin-icon-' + (i + 1) + '-' + safeName(S.icons[i].label) + '.png', RT.b64of(cv), 'image/png');
         }
       }
@@ -651,7 +722,9 @@
   /* ================= boot ================= */
   async function loadImages() {
     for (var i = 0; i < S.icons.length; i++) {
-      var ic = S.icons[i], blob = await RT.idbGet('icon:' + ic.id);
+      var ic = S.icons[i];
+      if (ic.glyph && RT.GLYPH[ic.glyph]) { IMG[ic.id] = RT.glyphCanvas(ic.glyph, 512, S.fontId); continue; }
+      var blob = await RT.idbGet('icon:' + ic.id);
       if (blob) { try { IMG[ic.id] = await RT.blobToCanvas(blob, 1024); } catch (e) { /* ignore */ } }
     }
     var wb = await RT.idbGet('wall');
